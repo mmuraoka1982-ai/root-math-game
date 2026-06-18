@@ -1,445 +1,495 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Play, RotateCcw, Clock, CheckCircle2, XCircle, Trophy, Medal } from 'lucide-react';
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ルート計算マスター</title>
+    <!-- Tailwind CSS (CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Phosphor Icons (CDN) -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <style>
+        /* フェードイン・ズームインアニメーション用のカスタムCSS */
+        @keyframes fadeInZoom {
+            0% { opacity: 0; transform: scale(0.8); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+        .animate-feedback {
+            animation: fadeInZoom 0.2s ease-out forwards;
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-indigo-100 via-purple-50 to-pink-100 font-sans text-gray-800 min-h-screen flex items-center justify-center p-4">
 
-// === 問題生成ロジック ===
-const generateQuestion = () => {
-  const types = ['simplify', 'rationalize', 'add_sub', 'mul', 'div'];
-  // 出題割合を均等にする
-  const type = types[Math.floor(Math.random() * types.length)];
-  let q, a, options = [];
-  const bChoices = [2, 3, 5, 6, 7];
-
-  const getDummies = (correctAnswer, generateDummyFunc) => {
-    const dummies = new Set();
-    let attempts = 0;
-    while (dummies.size < 3 && attempts < 20) {
-      const dummy = generateDummyFunc();
-      if (JSON.stringify(dummy) !== JSON.stringify(correctAnswer)) {
-        dummies.add(JSON.stringify(dummy));
-      }
-      attempts++;
-    }
-    // フェイルセーフ: ループで生成しきれなかった場合のダミー
-    const fallbacks = [
-      { type: 'integer', value: Math.floor(Math.random() * 10) + 2 },
-      { type: 'root', inner: bChoices[Math.floor(Math.random() * bChoices.length)] },
-      { type: 'mixed', outer: 2, inner: 3 }
-    ];
-    let i = 0;
-    while (dummies.size < 3) {
-      dummies.add(JSON.stringify(fallbacks[i % fallbacks.length]));
-      i++;
-    }
-    return Array.from(dummies).map(d => JSON.parse(d));
-  };
-
-  if (type === 'simplify') {
-    const aVal = Math.floor(Math.random() * 4) + 2; 
-    const bVal = bChoices[Math.floor(Math.random() * bChoices.length)];
-    q = { type: 'simplify', inside: aVal * aVal * bVal };
-    a = { type: 'mixed', outer: aVal, inner: bVal };
-
-    options = getDummies(a, () => {
-      const dummyType = Math.floor(Math.random() * 3);
-      if (dummyType === 0) return { type: 'mixed', outer: bVal, inner: aVal };
-      if (dummyType === 1) return { type: 'mixed', outer: aVal + 1, inner: bVal };
-      return { type: 'mixed', outer: Math.floor(Math.random() * 3) + 2, inner: bChoices[Math.floor(Math.random() * bChoices.length)] };
-    });
-
-  } else if (type === 'rationalize') {
-    const kVal = Math.floor(Math.random() * 4) + 1; 
-    const bVal = bChoices[Math.floor(Math.random() * bChoices.length)];
-    q = { type: 'rationalize', numerator: kVal * bVal, denominator: bVal };
-    a = kVal === 1 ? { type: 'root', inner: bVal } : { type: 'mixed', outer: kVal, inner: bVal };
-
-    options = getDummies(a, () => {
-      let dummyOuter = Math.floor(Math.random() * 4) + 1;
-      let dummyInner = bChoices[Math.floor(Math.random() * bChoices.length)];
-      return dummyOuter === 1 ? { type: 'root', inner: dummyInner } : { type: 'mixed', outer: dummyOuter, inner: dummyInner };
-    });
-
-  } else if (type === 'add_sub') {
-    // a√c ± b√c
-    const isAdd = Math.random() < 0.5;
-    const cVal = bChoices[Math.floor(Math.random() * bChoices.length)];
-    const aVal = Math.floor(Math.random() * 4) + 2; // 2〜5
-    // 引き算の場合は答えがマイナスにならないように調整
-    let bVal = isAdd ? Math.floor(Math.random() * 3) + 1 : Math.floor(Math.random() * (aVal - 1)) + 1;
-    
-    q = { type: 'add_sub', a: aVal, b: bVal, root: cVal, isAdd };
-    const ansCoeff = isAdd ? aVal + bVal : aVal - bVal;
-    a = ansCoeff === 1 ? { type: 'root', inner: cVal } : { type: 'mixed', outer: ansCoeff, inner: cVal };
-
-    options = getDummies(a, () => {
-      if (Math.random() < 0.5) {
-        // 係数の間違い
-        const wrongCoeff = ansCoeff + (Math.random() < 0.5 ? 1 : -1) + (Math.floor(Math.random() * 2));
-        if (wrongCoeff <= 0) return { type: 'root', inner: cVal };
-        return wrongCoeff === 1 ? { type: 'root', inner: cVal } : { type: 'mixed', outer: wrongCoeff, inner: cVal };
-      } else {
-        // ルートの中身の間違い
-        const wrongRoot = bChoices[Math.floor(Math.random() * bChoices.length)];
-        return ansCoeff === 1 ? { type: 'root', inner: wrongRoot } : { type: 'mixed', outer: ansCoeff, inner: wrongRoot };
-      }
-    });
-
-  } else if (type === 'mul') {
-    // a√c × b√c = a*b*c (整数になるパターン)
-    const cVal = bChoices[Math.floor(Math.random() * bChoices.length)];
-    const aVal = Math.floor(Math.random() * 3) + 1; // 1〜3
-    const bVal = Math.floor(Math.random() * 3) + 1; // 1〜3
-    
-    q = { type: 'mul', a: aVal, b: bVal, root: cVal };
-    const ansVal = aVal * bVal * cVal;
-    a = { type: 'integer', value: ansVal };
-
-    options = getDummies(a, () => {
-      const mistakeType = Math.floor(Math.random() * 3);
-      if (mistakeType === 0) return { type: 'integer', value: ansVal + (Math.floor(Math.random() * 5) + 1) };
-      if (mistakeType === 1) return { type: 'integer', value: Math.abs(ansVal - (Math.floor(Math.random() * 5) + 1)) };
-      // あるあるミス：ルートが外れていない
-      return aVal * bVal === 1 ? { type: 'root', inner: cVal } : { type: 'mixed', outer: aVal * bVal, inner: cVal };
-    });
-
-  } else if (type === 'div') {
-    // √A ÷ √B = √C
-    const ansInner = bChoices[Math.floor(Math.random() * bChoices.length)];
-    const bInnerChoices = [2, 3, 5];
-    const bInner = bInnerChoices[Math.floor(Math.random() * bInnerChoices.length)];
-    const aInner = ansInner * bInner;
-
-    q = { type: 'div', num: aInner, den: bInner };
-    a = { type: 'root', inner: ansInner };
-
-    options = getDummies(a, () => {
-      const wrongInner = bChoices[Math.floor(Math.random() * bChoices.length)];
-      if (Math.random() < 0.3) {
-        return { type: 'integer', value: ansInner }; // ルートを外しちゃうミス
-      }
-      return { type: 'root', inner: wrongInner };
-    });
-  }
-
-  options.push(a);
-  // 選択肢をシャッフル
-  options.sort(() => Math.random() - 0.5);
-  const correctIndex = options.findIndex(opt => JSON.stringify(opt) === JSON.stringify(a));
-
-  return { q, options, correctIndex };
-};
-
-// === 数式表示コンポーネント ===
-const MathDisplay = ({ item, isQuestion = false }) => {
-  const textClass = `${isQuestion ? 'text-4xl sm:text-5xl' : 'text-2xl sm:text-3xl'} font-serif italic font-bold text-gray-800`;
-  const opClass = `${isQuestion ? 'text-3xl sm:text-4xl' : 'text-xl sm:text-2xl'} font-sans font-bold text-gray-600 mx-2`;
-
-  if (item.type === 'simplify') {
-    return <span className={textClass}>√{item.inside}</span>;
-  }
-  if (item.type === 'rationalize') {
-    return (
-      <div className={`flex flex-col items-center ${textClass}`}>
-        <span className="border-b-4 border-gray-800 w-full text-center leading-none px-2 pb-1">{item.numerator}</span>
-        <span className="leading-none pt-1">√{item.denominator}</span>
-      </div>
-    );
-  }
-  if (item.type === 'add_sub') {
-    const aStr = item.a === 1 ? '' : item.a;
-    const bStr = item.b === 1 ? '' : item.b;
-    const opStr = item.isAdd ? '+' : '-';
-    return (
-      <span className="flex items-center">
-        <span className={textClass}>{aStr}√{item.root}</span>
-        <span className={opClass}>{opStr}</span>
-        <span className={textClass}>{bStr}√{item.root}</span>
-      </span>
-    );
-  }
-  if (item.type === 'mul') {
-    const aStr = item.a === 1 ? '' : item.a;
-    const bStr = item.b === 1 ? '' : item.b;
-    return (
-      <span className="flex items-center">
-        <span className={textClass}>{aStr}√{item.root}</span>
-        <span className={opClass}>×</span>
-        <span className={textClass}>{bStr}√{item.root}</span>
-      </span>
-    );
-  }
-  if (item.type === 'div') {
-    return (
-      <span className="flex items-center">
-        <span className={textClass}>√{item.num}</span>
-        <span className={opClass}>÷</span>
-        <span className={textClass}>√{item.den}</span>
-      </span>
-    );
-  }
-  if (item.type === 'mixed') {
-    return <span className={textClass}>{item.outer}√{item.inner}</span>;
-  }
-  if (item.type === 'root') {
-    return <span className={textClass}>√{item.inner}</span>;
-  }
-  if (item.type === 'integer') {
-    return <span className={textClass}>{item.value}</span>;
-  }
-  return null;
-};
-
-export default function App() {
-  const [gameState, setGameState] = useState('start'); 
-  const [timeSetting, setTimeSetting] = useState(60); 
-  const [timeLeft, setTimeLeft] = useState(60);
-  const [score, setScore] = useState(0);
-  const [totalAnswers, setTotalAnswers] = useState(0);
-  const [currentQuestion, setCurrentQuestion] = useState(null);
-  const [feedback, setFeedback] = useState(null);
-
-  const [ranking, setRanking] = useState([
-    { name: 'ルート仙人', score: 20, total: 20 },
-    { name: '計算くん', score: 15, total: 16 },
-    { name: '数学好き', score: 10, total: 12 },
-  ]);
-  const [isRankedIn, setIsRankedIn] = useState(false);
-  const [playerName, setPlayerName] = useState('');
-
-  const startGame = () => {
-    setScore(0);
-    setTotalAnswers(0);
-    setTimeLeft(timeSetting);
-    setCurrentQuestion(generateQuestion());
-    setGameState('playing');
-    setIsRankedIn(false);
-    setPlayerName('');
-  };
-
-  useEffect(() => {
-    let timer;
-    if (gameState === 'playing' && timeLeft > 0) {
-      timer = setInterval(() => setTimeLeft(prev => prev - 1), 1000);
-    } else if (timeLeft === 0 && gameState === 'playing') {
-      endGame();
-    }
-    return () => clearInterval(timer);
-  }, [gameState, timeLeft]);
-
-  const endGame = useCallback(() => {
-    setGameState('result');
-    checkRanking(score, totalAnswers);
-  }, [score, totalAnswers]);
-
-  const handleAnswer = (index) => {
-    if (feedback !== null) return; 
-
-    setTotalAnswers(prev => prev + 1);
-    const isCorrect = index === currentQuestion.correctIndex;
-
-    if (isCorrect) {
-      setScore(prev => prev + 1);
-      setFeedback('correct');
-    } else {
-      setFeedback('incorrect');
-    }
-
-    setTimeout(() => {
-      setFeedback(null);
-      setCurrentQuestion(generateQuestion());
-    }, 400); 
-  };
-
-  const checkRanking = (finalScore, finalTotal) => {
-    if (finalTotal === 0) return;
-    const tempRanking = [...ranking, { name: 'TEST', score: finalScore, total: finalTotal }];
-    tempRanking.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return (b.score / b.total) - (a.score / a.total);
-    });
-
-    if (tempRanking.findIndex(r => r.name === 'TEST') < 3) {
-      setIsRankedIn(true);
-    }
-  };
-
-  const submitRanking = () => {
-    const finalName = playerName.trim() || '名無し';
-    const newRanking = [...ranking, { name: finalName, score, total: totalAnswers }];
-    newRanking.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return (b.score / b.total) - (a.score / a.total);
-    });
-    
-    setRanking(newRanking.slice(0, 3));
-    setIsRankedIn(false);
-  };
-
-  const formatTime = (seconds) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m}:${s.toString().padStart(2, '0')}`;
-  };
-
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-indigo-100 via-purple-50 to-pink-100 flex items-center justify-center p-4 font-sans text-gray-800">
-      <div className="bg-white rounded-3xl shadow-xl w-full max-w-md overflow-hidden relative">
+    <div id="app-container" class="bg-white rounded-3xl shadow-xl w-full max-w-md overflow-hidden relative min-h-[600px]">
         
-        {gameState === 'start' && (
-          <div className="p-8 flex flex-col items-center text-center">
-            <div className="w-20 h-20 bg-indigo-500 rounded-2xl flex items-center justify-center mb-4 shadow-lg transform -rotate-6">
-              <span className="text-white text-4xl font-serif font-bold">√</span>
+        <!-- === START SCREEN === -->
+        <div id="start-screen" class="p-8 flex flex-col items-center text-center h-full">
+            <div class="w-20 h-20 bg-indigo-500 rounded-2xl flex items-center justify-center mb-4 shadow-lg transform -rotate-6">
+                <span class="text-white text-4xl font-serif font-bold">√</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-indigo-900 mb-2">ルート計算マスター</h1>
-            <p className="text-gray-600 mb-6 text-sm">
-              暗算で平方根をカンタンな形に直そう！<br/>
-              (例: <span className="font-serif italic">√75</span> → <span className="font-serif italic">5√3</span>, <span className="font-serif italic">5√5-√5</span> → <span className="font-serif italic">4√5</span>)
+            <h1 class="text-3xl font-extrabold text-indigo-900 mb-2">ルート計算マスター</h1>
+            <p class="text-gray-600 mb-6 text-sm">
+                暗算で平方根をカンタンな形に直そう！<br/>
+                (例: <span class="font-serif italic">√75</span> → <span class="font-serif italic">5√3</span>, <span class="font-serif italic">5√5-√5</span> → <span class="font-serif italic">4√5</span>)
             </p>
 
-            <div className="w-full bg-gray-50 rounded-xl p-4 mb-6">
-              <p className="font-bold mb-3 flex items-center justify-center text-gray-700">
-                <Clock className="w-5 h-5 mr-2 text-indigo-500" />
-                制限時間を選択
-              </p>
-              <div className="flex gap-2 justify-center">
-                {[1, 3, 5].map(m => (
-                  <button
-                    key={m}
-                    onClick={() => setTimeSetting(m * 60)}
-                    className={`flex-1 py-2 rounded-lg font-bold transition-all ${
-                      timeSetting === m * 60 
-                        ? 'bg-indigo-500 text-white shadow-md transform scale-105' 
-                        : 'bg-white text-indigo-500 border-2 border-indigo-200 hover:bg-indigo-50'
-                    }`}
-                  >
-                    {m}分
-                  </button>
-                ))}
-              </div>
+            <div class="w-full bg-gray-50 rounded-xl p-4 mb-6">
+                <p class="font-bold mb-3 flex items-center justify-center text-gray-700">
+                    <i class="ph ph-clock w-5 h-5 mr-2 text-indigo-500 text-xl"></i>
+                    制限時間を選択
+                </p>
+                <div class="flex gap-2 justify-center" id="time-selectors">
+                    <button data-time="60" class="time-btn flex-1 py-2 rounded-lg font-bold transition-all bg-indigo-500 text-white shadow-md transform scale-105">1分</button>
+                    <button data-time="180" class="time-btn flex-1 py-2 rounded-lg font-bold transition-all bg-white text-indigo-500 border-2 border-indigo-200 hover:bg-indigo-50">3分</button>
+                    <button data-time="300" class="time-btn flex-1 py-2 rounded-lg font-bold transition-all bg-white text-indigo-500 border-2 border-indigo-200 hover:bg-indigo-50">5分</button>
+                </div>
             </div>
 
-            <button 
-              onClick={startGame}
-              className="w-full bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white font-bold py-4 rounded-xl shadow-lg flex items-center justify-center transition-transform hover:scale-105 active:scale-95"
-            >
-              <Play className="w-6 h-6 mr-2" fill="currentColor" />
-              ゲームスタート！
+            <button id="start-btn" class="w-full bg-gradient-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white font-bold py-4 rounded-xl shadow-lg flex items-center justify-center transition-transform hover:scale-105 active:scale-95">
+                <i class="ph-fill ph-play w-6 h-6 mr-2 text-xl"></i>
+                ゲームスタート！
             </button>
-          </div>
-        )}
+        </div>
 
-        {gameState === 'playing' && currentQuestion && (
-          <div className="flex flex-col h-full relative">
-            <div className="bg-indigo-500 text-white p-4 flex justify-between items-center rounded-b-2xl shadow-md z-10">
-              <div className="flex items-center font-bold text-lg">
-                <Clock className="w-5 h-5 mr-2" />
-                <span className={timeLeft <= 10 ? 'text-red-200 animate-pulse' : ''}>
-                  {formatTime(timeLeft)}
-                </span>
-              </div>
-              <div className="font-bold text-lg bg-indigo-600 px-4 py-1 rounded-full shadow-inner">
-                正解: {score} <span className="text-sm font-normal text-indigo-200">/ {totalAnswers}</span>
-              </div>
+        <!-- === PLAY SCREEN === -->
+        <div id="play-screen" class="hidden flex-col h-full absolute inset-0 bg-white">
+            <!-- Header -->
+            <div class="bg-indigo-500 text-white p-4 flex justify-between items-center rounded-b-2xl shadow-md z-10">
+                <div class="flex items-center font-bold text-lg">
+                    <i class="ph ph-clock w-5 h-5 mr-2 text-xl"></i>
+                    <span id="timer-display">1:00</span>
+                </div>
+                <div class="font-bold text-lg bg-indigo-600 px-4 py-1 rounded-full shadow-inner">
+                    正解: <span id="score-display">0</span> <span class="text-sm font-normal text-indigo-200">/ <span id="total-display">0</span></span>
+                </div>
             </div>
 
-            <div className="flex-1 flex items-center justify-center p-8 min-h-[200px]">
-              <div className="bg-blue-50 w-full h-full rounded-2xl flex items-center justify-center p-6 shadow-inner border-2 border-blue-100 relative overflow-hidden">
-                <MathDisplay item={currentQuestion.q} isQuestion={true} />
-                
-                {feedback === 'correct' && (
-                  <div className="absolute inset-0 bg-green-100 bg-opacity-80 flex items-center justify-center animate-in fade-in zoom-in duration-200">
-                    <CheckCircle2 className="w-24 h-24 text-green-500" />
-                  </div>
-                )}
-                {feedback === 'incorrect' && (
-                  <div className="absolute inset-0 bg-red-100 bg-opacity-80 flex items-center justify-center animate-in fade-in zoom-in duration-200">
-                    <XCircle className="w-24 h-24 text-red-500" />
-                  </div>
-                )}
-              </div>
+            <!-- Question Display -->
+            <div class="flex-1 flex items-center justify-center p-8 min-h-[200px]">
+                <div class="bg-blue-50 w-full h-full rounded-2xl flex items-center justify-center p-6 shadow-inner border-2 border-blue-100 relative overflow-hidden">
+                    <div id="question-container" class="w-full flex justify-center"></div>
+                    
+                    <!-- Feedback Overlay -->
+                    <div id="feedback-overlay" class="hidden absolute inset-0 bg-opacity-80 flex items-center justify-center animate-feedback z-20">
+                        <i id="feedback-icon" class="text-6xl"></i>
+                    </div>
+                </div>
             </div>
 
-            <div className="p-4 grid grid-cols-2 gap-4 pb-8">
-              {currentQuestion.options.map((opt, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => handleAnswer(idx)}
-                  className="bg-white border-2 border-gray-200 hover:border-indigo-400 hover:bg-indigo-50 hover:shadow-md active:bg-indigo-100 rounded-xl p-4 flex items-center justify-center min-h-[80px] transition-all transform active:scale-95"
-                >
-                  <MathDisplay item={opt} />
-                </button>
-              ))}
+            <!-- Options Grid -->
+            <div id="options-container" class="p-4 grid grid-cols-2 gap-4 pb-8">
+                <!-- Options will be injected here -->
             </div>
-          </div>
-        )}
+        </div>
 
-        {gameState === 'result' && (
-          <div className="p-8 flex flex-col items-center text-center">
-            <h2 className="text-3xl font-extrabold text-indigo-900 mb-6">タイムアップ！</h2>
+        <!-- === RESULT SCREEN === -->
+        <div id="result-screen" class="hidden p-8 flex flex-col items-center text-center absolute inset-0 bg-white overflow-y-auto">
+            <h2 class="text-3xl font-extrabold text-indigo-900 mb-6">タイムアップ！</h2>
             
-            <div className="bg-gray-50 rounded-2xl p-6 w-full mb-6 shadow-inner border border-gray-100">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="text-center">
-                  <p className="text-gray-500 text-sm font-bold mb-1">正解数</p>
-                  <p className="text-4xl font-extrabold text-indigo-600">{score}</p>
+            <div class="bg-gray-50 rounded-2xl p-6 w-full mb-6 shadow-inner border border-gray-100">
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="text-center">
+                        <p class="text-gray-500 text-sm font-bold mb-1">正解数</p>
+                        <p id="result-score" class="text-4xl font-extrabold text-indigo-600">0</p>
+                    </div>
+                    <div class="text-center">
+                        <p class="text-gray-500 text-sm font-bold mb-1">解答数</p>
+                        <p id="result-total" class="text-4xl font-extrabold text-gray-700">0</p>
+                    </div>
                 </div>
-                <div className="text-center">
-                  <p className="text-gray-500 text-sm font-bold mb-1">解答数</p>
-                  <p className="text-4xl font-extrabold text-gray-700">{totalAnswers}</p>
-                </div>
-              </div>
             </div>
 
-            {isRankedIn ? (
-              <div className="w-full bg-yellow-50 border-2 border-yellow-200 rounded-xl p-5 mb-6 shadow-sm animate-in slide-in-from-bottom-4">
-                <div className="flex items-center justify-center mb-3">
-                  <Medal className="w-6 h-6 text-yellow-500 mr-2" />
-                  <h3 className="text-lg font-bold text-yellow-800">トップ3 ランクイン！</h3>
+            <!-- Ranking Input Area -->
+            <div id="ranking-input-area" class="hidden w-full bg-yellow-50 border-2 border-yellow-200 rounded-xl p-5 mb-6 shadow-sm">
+                <div class="flex items-center justify-center mb-3">
+                    <i class="ph-fill ph-medal w-6 h-6 text-yellow-500 mr-2 text-2xl"></i>
+                    <h3 class="text-lg font-bold text-yellow-800">トップ3 ランクイン！</h3>
                 </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    maxLength={10}
-                    placeholder="なまえ"
-                    value={playerName}
-                    onChange={(e) => setPlayerName(e.target.value)}
-                    className="flex-1 px-3 py-2 border border-yellow-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-500"
-                  />
-                  <button 
-                    onClick={submitRanking}
-                    className="bg-yellow-500 hover:bg-yellow-600 text-white px-4 py-2 rounded-lg font-bold"
-                  >
-                    登録
-                  </button>
+                <div class="flex gap-2">
+                    <input type="text" id="player-name" maxlength="10" placeholder="なまえ" class="flex-1 px-3 py-2 border border-yellow-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-500">
+                    <button id="submit-ranking-btn" class="bg-yellow-500 hover:bg-yellow-600 text-white px-4 py-2 rounded-lg font-bold">
+                        登録
+                    </button>
                 </div>
-              </div>
-            ) : (
-              <div className="w-full mb-6">
-                <h3 className="text-lg font-bold text-gray-700 mb-3">現在のトップ3</h3>
-                <ul className="space-y-2">
-                  {ranking.map((r, i) => (
-                    <li key={i} className="bg-white rounded-lg p-3 flex justify-between items-center border border-gray-200 shadow-sm">
-                      <span className="flex items-center font-medium text-gray-700">
-                        {i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉'} 
-                        <span className="ml-2">{r.name}</span>
-                      </span>
-                      <span className="font-bold text-gray-600">{r.score}問</span>
-                    </li>
-                  ))}
+            </div>
+
+            <!-- Ranking Display Area -->
+            <div id="ranking-display-area" class="w-full mb-6">
+                <h3 class="text-lg font-bold text-gray-700 mb-3">現在のトップ3</h3>
+                <ul id="ranking-list" class="space-y-2">
+                    <!-- Rankings injected here -->
                 </ul>
-              </div>
-            )}
+            </div>
 
-            <button 
-              onClick={() => setGameState('start')}
-              className="w-full bg-gray-800 hover:bg-gray-900 text-white font-bold py-4 rounded-xl shadow-lg flex items-center justify-center transition-transform hover:scale-105 active:scale-95"
-            >
-              <RotateCcw className="w-5 h-5 mr-2" />
-              タイトルに戻る
+            <button id="restart-btn" class="w-full bg-gray-800 hover:bg-gray-900 text-white font-bold py-4 rounded-xl shadow-lg flex items-center justify-center transition-transform hover:scale-105 active:scale-95 mt-auto">
+                <i class="ph ph-arrow-counter-clockwise w-5 h-5 mr-2 text-xl"></i>
+                タイトルに戻る
             </button>
-          </div>
-        )}
+        </div>
 
-      </div>
     </div>
-  );
-}
+
+    <script>
+        // --- Game State ---
+        let timeSetting = 60;
+        let timeLeft = 60;
+        let score = 0;
+        let totalAnswers = 0;
+        let timerInterval = null;
+        let currentQuestionData = null;
+        let isWaitingFeedback = false;
+
+        let ranking = [
+            { name: 'ルート仙人', score: 20, total: 20 },
+            { name: '計算くん', score: 15, total: 16 },
+            { name: '数学好き', score: 10, total: 12 },
+        ];
+
+        // --- DOM Elements ---
+        const screens = {
+            start: document.getElementById('start-screen'),
+            play: document.getElementById('play-screen'),
+            result: document.getElementById('result-screen')
+        };
+        const timeBtns = document.querySelectorAll('.time-btn');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+        
+        const timerDisplay = document.getElementById('timer-display');
+        const scoreDisplay = document.getElementById('score-display');
+        const totalDisplay = document.getElementById('total-display');
+        
+        const questionContainer = document.getElementById('question-container');
+        const optionsContainer = document.getElementById('options-container');
+        const feedbackOverlay = document.getElementById('feedback-overlay');
+        const feedbackIcon = document.getElementById('feedback-icon');
+
+        const resultScore = document.getElementById('result-score');
+        const resultTotal = document.getElementById('result-total');
+        const rankingInputArea = document.getElementById('ranking-input-area');
+        const rankingDisplayArea = document.getElementById('ranking-display-area');
+        const rankingList = document.getElementById('ranking-list');
+        const playerNameInput = document.getElementById('player-name');
+        const submitRankingBtn = document.getElementById('submit-ranking-btn');
+
+        // --- Logic ---
+
+        // HTML Generator for Math display
+        const renderMathHTML = (item, isQuestion = false) => {
+            const textClass = `${isQuestion ? 'text-4xl sm:text-5xl' : 'text-2xl sm:text-3xl'} font-serif italic font-bold text-gray-800`;
+            const opClass = `${isQuestion ? 'text-3xl sm:text-4xl' : 'text-xl sm:text-2xl'} font-sans font-bold text-gray-600 mx-2`;
+
+            if (item.type === 'simplify') return `<span class="${textClass}">√${item.inside}</span>`;
+            if (item.type === 'rationalize') {
+                return `
+                <div class="flex flex-col items-center ${textClass}">
+                    <span class="border-b-4 border-gray-800 w-full text-center leading-none px-2 pb-1">${item.numerator}</span>
+                    <span class="leading-none pt-1">√${item.denominator}</span>
+                </div>`;
+            }
+            if (item.type === 'add_sub') {
+                const aStr = item.a === 1 ? '' : item.a;
+                const bStr = item.b === 1 ? '' : item.b;
+                const opStr = item.isAdd ? '+' : '-';
+                return `<span class="flex items-center"><span class="${textClass}">${aStr}√${item.root}</span><span class="${opClass}">${opStr}</span><span class="${textClass}">${bStr}√${item.root}</span></span>`;
+            }
+            if (item.type === 'mul') {
+                const aStr = item.a === 1 ? '' : item.a;
+                const bStr = item.b === 1 ? '' : item.b;
+                return `<span class="flex items-center"><span class="${textClass}">${aStr}√${item.root}</span><span class="${opClass}">×</span><span class="${textClass}">${bStr}√${item.root}</span></span>`;
+            }
+            if (item.type === 'div') {
+                return `<span class="flex items-center"><span class="${textClass}">√${item.num}</span><span class="${opClass}">÷</span><span class="${textClass}">√${item.den}</span></span>`;
+            }
+            if (item.type === 'mixed') return `<span class="${textClass}">${item.outer}√${item.inner}</span>`;
+            if (item.type === 'root') return `<span class="${textClass}">√${item.inner}</span>`;
+            if (item.type === 'integer') return `<span class="${textClass}">${item.value}</span>`;
+            return '';
+        };
+
+        const generateQuestion = () => {
+            const types = ['simplify', 'rationalize', 'add_sub', 'mul', 'div'];
+            const type = types[Math.floor(Math.random() * types.length)];
+            let q, a, options = [];
+            const bChoices = [2, 3, 5, 6, 7];
+
+            const getDummies = (correctAnswer, generateDummyFunc) => {
+                const dummies = new Set();
+                let attempts = 0;
+                while (dummies.size < 3 && attempts < 20) {
+                const dummy = generateDummyFunc();
+                if (JSON.stringify(dummy) !== JSON.stringify(correctAnswer)) {
+                    dummies.add(JSON.stringify(dummy));
+                }
+                attempts++;
+                }
+                const fallbacks = [
+                { type: 'integer', value: Math.floor(Math.random() * 10) + 2 },
+                { type: 'root', inner: bChoices[Math.floor(Math.random() * bChoices.length)] },
+                { type: 'mixed', outer: 2, inner: 3 }
+                ];
+                let i = 0;
+                while (dummies.size < 3) {
+                dummies.add(JSON.stringify(fallbacks[i % fallbacks.length]));
+                i++;
+                }
+                return Array.from(dummies).map(d => JSON.parse(d));
+            };
+
+            if (type === 'simplify') {
+                const aVal = Math.floor(Math.random() * 4) + 2; 
+                const bVal = bChoices[Math.floor(Math.random() * bChoices.length)];
+                q = { type: 'simplify', inside: aVal * aVal * bVal };
+                a = { type: 'mixed', outer: aVal, inner: bVal };
+
+                options = getDummies(a, () => {
+                const dummyType = Math.floor(Math.random() * 3);
+                if (dummyType === 0) return { type: 'mixed', outer: bVal, inner: aVal };
+                if (dummyType === 1) return { type: 'mixed', outer: aVal + 1, inner: bVal };
+                return { type: 'mixed', outer: Math.floor(Math.random() * 3) + 2, inner: bChoices[Math.floor(Math.random() * bChoices.length)] };
+                });
+
+            } else if (type === 'rationalize') {
+                const kVal = Math.floor(Math.random() * 4) + 1; 
+                const bVal = bChoices[Math.floor(Math.random() * bChoices.length)];
+                q = { type: 'rationalize', numerator: kVal * bVal, denominator: bVal };
+                a = kVal === 1 ? { type: 'root', inner: bVal } : { type: 'mixed', outer: kVal, inner: bVal };
+
+                options = getDummies(a, () => {
+                let dummyOuter = Math.floor(Math.random() * 4) + 1;
+                let dummyInner = bChoices[Math.floor(Math.random() * bChoices.length)];
+                return dummyOuter === 1 ? { type: 'root', inner: dummyInner } : { type: 'mixed', outer: dummyOuter, inner: dummyInner };
+                });
+
+            } else if (type === 'add_sub') {
+                const isAdd = Math.random() < 0.5;
+                const cVal = bChoices[Math.floor(Math.random() * bChoices.length)];
+                const aVal = Math.floor(Math.random() * 4) + 2; 
+                let bVal = isAdd ? Math.floor(Math.random() * 3) + 1 : Math.floor(Math.random() * (aVal - 1)) + 1;
+                
+                q = { type: 'add_sub', a: aVal, b: bVal, root: cVal, isAdd };
+                const ansCoeff = isAdd ? aVal + bVal : aVal - bVal;
+                a = ansCoeff === 1 ? { type: 'root', inner: cVal } : { type: 'mixed', outer: ansCoeff, inner: cVal };
+
+                options = getDummies(a, () => {
+                if (Math.random() < 0.5) {
+                    const wrongCoeff = ansCoeff + (Math.random() < 0.5 ? 1 : -1) + (Math.floor(Math.random() * 2));
+                    if (wrongCoeff <= 0) return { type: 'root', inner: cVal };
+                    return wrongCoeff === 1 ? { type: 'root', inner: cVal } : { type: 'mixed', outer: wrongCoeff, inner: cVal };
+                } else {
+                    const wrongRoot = bChoices[Math.floor(Math.random() * bChoices.length)];
+                    return ansCoeff === 1 ? { type: 'root', inner: wrongRoot } : { type: 'mixed', outer: ansCoeff, inner: wrongRoot };
+                }
+                });
+
+            } else if (type === 'mul') {
+                const cVal = bChoices[Math.floor(Math.random() * bChoices.length)];
+                const aVal = Math.floor(Math.random() * 3) + 1; 
+                const bVal = Math.floor(Math.random() * 3) + 1; 
+                
+                q = { type: 'mul', a: aVal, b: bVal, root: cVal };
+                const ansVal = aVal * bVal * cVal;
+                a = { type: 'integer', value: ansVal };
+
+                options = getDummies(a, () => {
+                const mistakeType = Math.floor(Math.random() * 3);
+                if (mistakeType === 0) return { type: 'integer', value: ansVal + (Math.floor(Math.random() * 5) + 1) };
+                if (mistakeType === 1) return { type: 'integer', value: Math.abs(ansVal - (Math.floor(Math.random() * 5) + 1)) };
+                return aVal * bVal === 1 ? { type: 'root', inner: cVal } : { type: 'mixed', outer: aVal * bVal, inner: cVal };
+                });
+
+            } else if (type === 'div') {
+                const ansInner = bChoices[Math.floor(Math.random() * bChoices.length)];
+                const bInnerChoices = [2, 3, 5];
+                const bInner = bInnerChoices[Math.floor(Math.random() * bInnerChoices.length)];
+                const aInner = ansInner * bInner;
+
+                q = { type: 'div', num: aInner, den: bInner };
+                a = { type: 'root', inner: ansInner };
+
+                options = getDummies(a, () => {
+                const wrongInner = bChoices[Math.floor(Math.random() * bChoices.length)];
+                if (Math.random() < 0.3) return { type: 'integer', value: ansInner };
+                return { type: 'root', inner: wrongInner };
+                });
+            }
+
+            options.push(a);
+            options.sort(() => Math.random() - 0.5);
+            const correctIndex = options.findIndex(opt => JSON.stringify(opt) === JSON.stringify(a));
+
+            return { q, options, correctIndex };
+        };
+
+        const formatTime = (seconds) => {
+            const m = Math.floor(seconds / 60);
+            const s = seconds % 60;
+            return `${m}:${s.toString().padStart(2, '0')}`;
+        };
+
+        const showScreen = (screenName) => {
+            Object.values(screens).forEach(s => {
+                s.classList.add('hidden');
+                s.classList.remove('flex');
+            });
+            screens[screenName].classList.remove('hidden');
+            screens[screenName].classList.add('flex');
+        };
+
+        const setNextQuestion = () => {
+            currentQuestionData = generateQuestion();
+            questionContainer.innerHTML = renderMathHTML(currentQuestionData.q, true);
+            
+            optionsContainer.innerHTML = '';
+            currentQuestionData.options.forEach((opt, idx) => {
+                const btn = document.createElement('button');
+                btn.className = "bg-white border-2 border-gray-200 hover:border-indigo-400 hover:bg-indigo-50 hover:shadow-md active:bg-indigo-100 rounded-xl p-4 flex items-center justify-center min-h-[80px] transition-all transform active:scale-95";
+                btn.innerHTML = renderMathHTML(opt);
+                btn.onclick = () => handleAnswer(idx);
+                optionsContainer.appendChild(btn);
+            });
+        };
+
+        const handleAnswer = (index) => {
+            if (isWaitingFeedback) return;
+            isWaitingFeedback = true;
+            
+            totalAnswers++;
+            const isCorrect = index === currentQuestionData.correctIndex;
+
+            if (isCorrect) {
+                score++;
+                feedbackOverlay.className = "absolute inset-0 bg-green-100 bg-opacity-80 flex items-center justify-center animate-feedback z-20";
+                feedbackIcon.className = "ph-fill ph-check-circle text-8xl text-green-500";
+            } else {
+                feedbackOverlay.className = "absolute inset-0 bg-red-100 bg-opacity-80 flex items-center justify-center animate-feedback z-20";
+                feedbackIcon.className = "ph-fill ph-x-circle text-8xl text-red-500";
+            }
+
+            scoreDisplay.textContent = score;
+            totalDisplay.textContent = totalAnswers;
+
+            setTimeout(() => {
+                feedbackOverlay.classList.add('hidden');
+                setNextQuestion();
+                isWaitingFeedback = false;
+            }, 400);
+        };
+
+        const startGame = () => {
+            score = 0;
+            totalAnswers = 0;
+            timeLeft = timeSetting;
+            
+            scoreDisplay.textContent = score;
+            totalDisplay.textContent = totalAnswers;
+            timerDisplay.textContent = formatTime(timeLeft);
+            timerDisplay.classList.remove('text-red-200', 'animate-pulse');
+            
+            playerNameInput.value = '';
+            
+            setNextQuestion();
+            showScreen('play');
+
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                timerDisplay.textContent = formatTime(timeLeft);
+                
+                if (timeLeft <= 10) {
+                    timerDisplay.classList.add('text-red-200', 'animate-pulse');
+                }
+
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    endGame();
+                }
+            }, 1000);
+        };
+
+        const endGame = () => {
+            resultScore.textContent = score;
+            resultTotal.textContent = totalAnswers;
+            
+            checkRanking(score, totalAnswers);
+            showScreen('result');
+        };
+
+        const renderRanking = () => {
+            rankingList.innerHTML = '';
+            ranking.forEach((r, i) => {
+                const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉';
+                const li = document.createElement('li');
+                li.className = "bg-white rounded-lg p-3 flex justify-between items-center border border-gray-200 shadow-sm";
+                li.innerHTML = `
+                    <span class="flex items-center font-medium text-gray-700">
+                        ${medal} <span class="ml-2">${r.name}</span>
+                    </span>
+                    <span class="font-bold text-gray-600">${r.score}問</span>
+                `;
+                rankingList.appendChild(li);
+            });
+        };
+
+        const checkRanking = (finalScore, finalTotal) => {
+            if (finalTotal === 0) {
+                rankingInputArea.classList.add('hidden');
+                rankingDisplayArea.classList.remove('hidden');
+                renderRanking();
+                return;
+            }
+
+            const tempRanking = [...ranking, { name: 'TEST', score: finalScore, total: finalTotal }];
+            tempRanking.sort((a, b) => {
+                if (b.score !== a.score) return b.score - a.score;
+                return (b.score / b.total) - (a.score / a.total);
+            });
+
+            const rankIndex = tempRanking.findIndex(r => r.name === 'TEST');
+            
+            if (rankIndex < 3) {
+                rankingInputArea.classList.remove('hidden');
+                rankingDisplayArea.classList.add('hidden');
+            } else {
+                rankingInputArea.classList.add('hidden');
+                rankingDisplayArea.classList.remove('hidden');
+                renderRanking();
+            }
+        };
+
+        const submitRanking = () => {
+            const finalName = playerNameInput.value.trim() || '名無し';
+            ranking.push({ name: finalName, score: score, total: totalAnswers });
+            ranking.sort((a, b) => {
+                if (b.score !== a.score) return b.score - a.score;
+                return (b.score / b.total) - (a.score / a.total);
+            });
+            ranking = ranking.slice(0, 3);
+            
+            rankingInputArea.classList.add('hidden');
+            rankingDisplayArea.classList.remove('hidden');
+            renderRanking();
+        };
+
+        // --- Event Listeners ---
+        timeBtns.forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                timeSetting = parseInt(e.target.dataset.time);
+                timeBtns.forEach(b => {
+                    b.className = "time-btn flex-1 py-2 rounded-lg font-bold transition-all bg-white text-indigo-500 border-2 border-indigo-200 hover:bg-indigo-50";
+                });
+                e.target.className = "time-btn flex-1 py-2 rounded-lg font-bold transition-all bg-indigo-500 text-white shadow-md transform scale-105";
+            });
+        });
+
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', () => showScreen('start'));
+        submitRankingBtn.addEventListener('click', submitRanking);
+
+        // Initialize display
+        renderRanking();
+
+    </script>
+</body>
+</html>
